@@ -1,0 +1,69 @@
+# okc-demo-2 (backup demo): the VM Argo CD keeps in sync on every cluster labeled okc-demo-2=true.
+#
+# DEMO: change the values marked DEMO, commit, push.
+#   sockets 1 -> 2 : CPU hot-plug (live on the hub; restart on the nested cluster)
+#   guest 2Gi -> 4Gi: memory hot-plug (increase only)
+# Leave cores/threads alone: changing them always needs a restart.
+#
+# The disk is imported straight from a container image (no clone from a boot image),
+# which avoids the clone problems seen on nested KubeVirt CSI storage.
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: okc2-vm
+  namespace: okc-demo-2
+  labels:
+    app: okc2-vm
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    - metadata:
+        name: okc2-vm-root
+      spec:
+        source:
+          registry:
+            url: docker://quay.io/containerdisks/fedora:latest
+        storage:
+          resources:
+            requests:
+              storage: 30Gi
+  template:
+    metadata:
+      labels:
+        app: okc2-vm
+    spec:
+      domain:
+        cpu:
+          sockets: 1          # DEMO: 1 -> 2
+          cores: 1
+          threads: 1
+          maxSockets: 4       # CPU hot-plug ceiling
+        memory:
+          guest: 2Gi          # DEMO: 2Gi -> 4Gi
+          maxGuest: 8Gi       # memory hot-plug ceiling
+        devices:
+          disks:
+            - name: rootdisk
+              disk:
+                bus: virtio
+            - name: cloudinitdisk
+              disk:
+                bus: virtio
+          interfaces:
+            - name: default
+              masquerade: {}
+      networks:
+        - name: default
+          pod: {}
+      volumes:
+        - name: rootdisk
+          dataVolume:
+            name: okc2-vm-root
+        - name: cloudinitdisk
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              user: fedora
+              password: okc-demo-2
+              chpasswd:
+                expire: false

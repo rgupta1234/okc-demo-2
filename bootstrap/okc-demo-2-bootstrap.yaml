@@ -1,0 +1,143 @@
+# okc-demo-2 (backup demo) - apply ONCE on the ACM hub:
+#   oc apply -f bootstrap/okc-demo-2-bootstrap.yaml
+#
+# Wires the hub's OpenShift GitOps (Argo CD) to ACM so that every managed cluster
+# labeled okc-demo-2=true gets the VM from this repo's vm/ folder.
+# Every object here has its own okc-demo-2 name, so it runs side by side with the
+# first demo (okc-demo) without touching it. Only the "global" ManagedClusterSetBinding
+# is shared; applying it again changes nothing.
+---
+# 1. Let openshift-gitops use ACM's built-in "global" cluster set
+apiVersion: cluster.open-cluster-management.io/v1beta2
+kind: ManagedClusterSetBinding
+metadata:
+  name: global
+  namespace: openshift-gitops
+spec:
+  clusterSet: global
+---
+# 2. On the hub itself, let the hub's Argo CD manage the demo namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: okc-demo-2
+  labels:
+    argocd.argoproj.io/managed-by: openshift-gitops
+---
+# 3. Pick the clusters: every managed cluster labeled okc-demo-2=true
+apiVersion: cluster.open-cluster-management.io/v1beta1
+kind: Placement
+metadata:
+  name: okc-demo-2-placement
+  namespace: openshift-gitops
+spec:
+  clusterSets:
+    - global
+  predicates:
+    - requiredClusterSelector:
+        labelSelector:
+          matchLabels:
+            okc-demo-2: "true"
+---
+# 4. Register the placed clusters in the hub's Argo CD
+apiVersion: apps.open-cluster-management.io/v1beta1
+kind: GitOpsCluster
+metadata:
+  name: okc-demo-2-gitops
+  namespace: openshift-gitops
+spec:
+  argoServer:
+    cluster: local-cluster
+    argoNamespace: openshift-gitops
+  placementRef:
+    kind: Placement
+    apiVersion: cluster.open-cluster-management.io/v1beta1
+    name: okc-demo-2-placement
+---
+# 5. Tells the ApplicationSet how to read ACM placement decisions
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: okc-demo-2-acm-placement
+  namespace: openshift-gitops
+data:
+  apiVersion: cluster.open-cluster-management.io/v1beta1
+  kind: placementdecisions
+  statusListKey: decisions
+  matchKey: clusterName
+---
+# 6. Let the ApplicationSet controller read ACM placement decisions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: okc-demo-2-placementdecisions-reader
+  namespace: openshift-gitops
+rules:
+  - apiGroups: ["cluster.open-cluster-management.io"]
+    resources: ["placementdecisions"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: okc-demo-2-placementdecisions-reader
+  namespace: openshift-gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: okc-demo-2-placementdecisions-reader
+subjects:
+  - kind: ServiceAccount
+    name: openshift-gitops-applicationset-controller
+    namespace: openshift-gitops
+---
+# 7. One Argo CD Application per placed cluster, auto-synced from git
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: okc-demo-2-vm
+  namespace: openshift-gitops
+spec:
+  goTemplate: true
+  generators:
+    - clusterDecisionResource:
+        configMapRef: okc-demo-2-acm-placement
+        labelSelector:
+          matchLabels:
+            cluster.open-cluster-management.io/placement: okc-demo-2-placement
+        requeueAfterSeconds: 180
+  template:
+    metadata:
+      name: 'okc-demo-2-vm-{{.name}}'
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/rgupta1234/okc-demo-2.git
+        targetRevision: main
+        path: vm
+      destination:
+        server: '{{.server}}'
+        namespace: okc-demo-2
+      # OpenShift Virtualization fills in some VM fields itself; ignore them so apps show Synced.
+      ignoreDifferences:
+        - group: kubevirt.io
+          kind: VirtualMachine
+          jqPathExpressions:
+            - .metadata.annotations."kubemacpool.io/transaction-timestamp"
+            - .spec.template.spec.domain.devices.interfaces[]?.macAddress
+            - .spec.template.spec.domain.firmware
+            - .spec.template.spec.domain.machine
+            - .spec.template.spec.domain.resources
+            - .spec.template.spec.architecture
+            - .spec.dataVolumeTemplates[]?.metadata.creationTimestamp
+            - .spec.dataVolumeTemplates[]?.spec.storage.storageClassName
+            - .spec.dataVolumeTemplates[]?.spec.storage.volumeMode
+            - .spec.dataVolumeTemplates[]?.spec.storage.accessModes
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          - RespectIgnoreDifferences=true
