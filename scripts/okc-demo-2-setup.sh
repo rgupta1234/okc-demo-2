@@ -15,8 +15,8 @@
 #   hosted cluster okc2-hcp | namespace okc-demo-2 | VM okc2-vm | label okc-demo-2=true
 #   ApplicationSet okc-demo-2-vm | repo github.com/rgupta1234/okc-demo-2
 #
-# RUN IT IN THE HUB WEB TERMINAL (console >_ icon), logged in as cluster-admin.
-# The hosted API gets a private MetalLB IP that a laptop usually cannot reach.
+# Run it in the hub web terminal OR on a laptop logged in to the hub (oc login) as cluster-admin.
+# From a laptop, the private hosted API is reached with an automatic oc port-forward tunnel.
 # The web terminal restarts on idle, so run it in the background:
 #   curl -sLO https://raw.githubusercontent.com/rgupta1234/okc-demo-2/main/scripts/okc-demo-2-setup.sh
 #   chmod +x okc-demo-2-setup.sh
@@ -250,10 +250,20 @@ oc scale nodepool "${NP}" -n "${HC_NS}" --replicas="${WORKERS}"
 wait_for "the admin kubeconfig" 900 oc get secret "${HC_NAME}-admin-kubeconfig" -n "${HC_NS}"
 oc extract "secret/${HC_NAME}-admin-kubeconfig" -n "${HC_NS}" --to=- --confirm > "${HCP_KUBECONFIG}" 2>/dev/null
 echo "Hosted API: $(grep -m1 'server:' "${HCP_KUBECONFIG}" | awk '{print $2}')"
-wait_for "the hosted API to answer" 180 hc get --raw /readyz || {
-  echo "ERROR: cannot reach the hosted API ($(grep -m1 'server:' "${HCP_KUBECONFIG}" | awk '{print $2}')) from this machine."
-  echo "It is on the lab's private network. Run this script in the hub web terminal (console >_ icon);"
-  echo "it is safe to re-run and skips what is already done."; exit 1; }
+if ! wait_for "the hosted API to answer" 90 hc get --raw /readyz; then
+  # Laptop case: the API's MetalLB IP is on the lab's private network. Tunnel to it
+  # through the hub with oc port-forward (restarted automatically if it drops).
+  API_HOST=$(grep -m1 'server:' "${HCP_KUBECONFIG}" | sed -E 's#.*https://([^:/]+).*#\1#')
+  echo "Not reachable directly - tunnelling through the hub (localhost:16443 -> ${CP_NS}/kube-apiserver)"
+  ( while true; do oc port-forward -n "${CP_NS}" svc/kube-apiserver 16443:6443 >/dev/null 2>&1; sleep 2; done ) &
+  TUNNEL_PID=$!
+  trap 'pkill -P ${TUNNEL_PID} 2>/dev/null; kill ${TUNNEL_PID} 2>/dev/null' EXIT
+  CLUSTER_ENTRY=$(oc --kubeconfig "${HCP_KUBECONFIG}" config view -o jsonpath='{.clusters[0].name}')
+  oc --kubeconfig "${HCP_KUBECONFIG}" config set-cluster "${CLUSTER_ENTRY}" \
+     --server=https://127.0.0.1:16443 --tls-server-name="${API_HOST}" >/dev/null
+  wait_for "the hosted API through the tunnel" 120 hc get --raw /readyz || {
+    echo "ERROR: cannot reach the hosted API even through the hub. Check: oc get svc kube-apiserver -n ${CP_NS}"; exit 1; }
+fi
 nodes_ready() { [ "$(hc get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ')" -ge "${WORKERS}" ]; }
 echo "(watch: oc get nodepool -n ${HC_NS}; oc get vmi -n ${CP_NS})"
 wait_for "${WORKERS} Ready workers (10-20 min)" 2700 nodes_ready
