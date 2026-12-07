@@ -32,6 +32,20 @@
 # =============================================================================
 set -euo pipefail
 
+# ---- This lab (filled in from your answers, 2026-12-07) ----------------------
+# Hub:      cluster-6jjlj  https://console-openshift-console.apps.cluster-6jjlj.dyn.redhatworkshops.io
+# Has:      ACM, OpenShift Virtualization, OpenShift GitOps, ODF/Ceph storage
+# Missing:  MetalLB -> the script installs it (step 0b)
+# Workers:  3 x 4 cores x 12 GiB.  Demo VM runs on the hub AND on okc2-hcp.
+EXPECTED_HUB="${EXPECTED_HUB:-cluster-6jjlj}"
+# MetalLB addresses: picked automatically from the top of the hub node subnet (.200-.220),
+# skipping any address a node already uses. Override with e.g.
+#   METALLB_RANGE=10.10.10.200-10.10.10.220 ./okc-demo-2-setup.sh
+METALLB_RANGE="${METALLB_RANGE:-}"
+# Hub StorageClass to make the default (Immediate binding avoids the stuck-clone problem)
+IMMEDIATE_SC="${IMMEDIATE_SC:-ocs-external-storagecluster-ceph-rbd-immediate}"
+# -----------------------------------------------------------------------------
+
 HC_NAME="${HC_NAME:-okc2-hcp}"
 HC_NS="${HC_NS:-clusters}"
 WORKERS="${WORKERS:-3}"
@@ -73,13 +87,102 @@ oc whoami >/dev/null
 oc auth can-i '*' '*' --all-namespaces >/dev/null || { echo "ERROR: needs cluster-admin on the hub"; exit 1; }
 HUB_APPS=$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
 echo "Hub apps domain: ${HUB_APPS}"
+case "${HUB_APPS}" in
+  *"${EXPECTED_HUB}"*) ;;
+  *) echo "WARNING: logged in to ${HUB_APPS}, not ${EXPECTED_HUB}. Ctrl+C within 15s to stop."; sleep 15 ;;
+esac
 oc get hyperconverged -A --no-headers 2>/dev/null | grep -q . || { echo "ERROR: OpenShift Virtualization is not installed on the hub"; exit 1; }
-oc get ipaddresspool -n metallb-system --no-headers 2>/dev/null | grep -q . || { echo "ERROR: no MetalLB IPAddressPool; the hosted API needs a LoadBalancer IP"; exit 1; }
-oc get crd hostedclusters.hypershift.openshift.io >/dev/null 2>&1 || { echo "ERROR: hosted control planes (MCE/HyperShift) not available on the hub"; exit 1; }
+oc get route openshift-gitops-server -n openshift-gitops >/dev/null 2>&1 || { echo "ERROR: OpenShift GitOps is not installed on the hub"; exit 1; }
+oc get crd hostedclusters.hypershift.openshift.io >/dev/null 2>&1 || {
+  echo "Hosted control planes not enabled yet - enabling the hypershift add-on in MultiClusterEngine"
+  oc patch mce multiclusterengine --type merge -p '{"spec":{"overrides":{"components":[{"name":"hypershift","enabled":true}]}}}'
+  wait_for "the HostedCluster API" 900 oc get crd hostedclusters.hypershift.openshift.io; }
 
+# ---- Hub storage: make the Immediate RBD class the default ----
+# kubevirt-csi creates the nested cluster's disks with the hub default class. A
+# WaitForFirstConsumer default leaves clones stuck in PendingPopulation.
+if oc get storageclass "${IMMEDIATE_SC}" >/dev/null 2>&1; then
+  for sc in $(oc get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{" "}{end}'); do
+    [ "$sc" = "${IMMEDIATE_SC}" ] || oc annotate storageclass "$sc" storageclass.kubernetes.io/is-default-class=false --overwrite
+  done
+  oc annotate storageclass "${IMMEDIATE_SC}" storageclass.kubernetes.io/is-default-class=true --overwrite
+fi
 DEF_SC=$(oc get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{" "}{.volumeBindingMode}{end}')
 echo "Hub default StorageClass: ${DEF_SC:-NONE}"
 [ -n "${DEF_SC}" ] || { echo "ERROR: the hub needs a default StorageClass"; exit 1; }
+case "${DEF_SC}" in *WaitForFirstConsumer*) echo "WARNING: default class is WaitForFirstConsumer; nested disk clones may get stuck." ;; esac
+
+# ---- 0b. MetalLB (the hosted cluster's API gets a LoadBalancer IP) ----
+if ! oc get ipaddresspool -n metallb-system --no-headers 2>/dev/null | grep -q .; then
+  echo "Installing MetalLB"
+  cat <<'EOF' | oc apply -f -
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: metallb-system
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: metallb-operator
+  namespace: metallb-system
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: metallb-operator-sub
+  namespace: metallb-system
+spec:
+  channel: stable
+  name: metallb-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+EOF
+  mlb_csv_ok() { oc get csv -n metallb-system -o jsonpath='{.items[*].status.phase}' | grep -q Succeeded; }
+  wait_for "the MetalLB operator" 900 mlb_csv_ok
+  wait_for "the MetalLB API" 300 oc get crd metallbs.metallb.io
+  cat <<'EOF' | oc apply -f -
+apiVersion: metallb.io/v1beta1
+kind: MetalLB
+metadata:
+  name: metallb
+  namespace: metallb-system
+EOF
+  wait_for "the MetalLB speakers" 600 oc rollout status ds/speaker -n metallb-system --timeout=10s
+  wait_for "the IPAddressPool API" 300 oc get crd ipaddresspools.metallb.io
+
+  if [ -z "${METALLB_RANGE}" ]; then
+    NODE_IPS=$(oc get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}')
+    PREFIX=$(echo "${NODE_IPS}" | head -1 | cut -d. -f1-3)
+    for i in $(seq 200 220); do
+      echo "${NODE_IPS}" | grep -qx "${PREFIX}.${i}" && { echo "ERROR: node uses ${PREFIX}.${i}; set METALLB_RANGE"; exit 1; }
+    done
+    METALLB_RANGE="${PREFIX}.200-${PREFIX}.220"
+  fi
+  echo "MetalLB address range: ${METALLB_RANGE}"
+  cat <<EOF | oc apply -f -
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: okc-demo-2-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - ${METALLB_RANGE}
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: okc-demo-2-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - okc-demo-2-pool
+EOF
+else
+  echo "MetalLB already set up: $(oc get ipaddresspool -n metallb-system -o jsonpath='{.items[*].spec.addresses}')"
+fi
 
 # ---- Hub capacity: will the worker VMs fit? (one VM per hub node slot, first fit) ----
 if oc get hostedcluster "${HC_NAME}" -n "${HC_NS}" >/dev/null 2>&1; then
