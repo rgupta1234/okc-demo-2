@@ -250,8 +250,10 @@ oc scale nodepool "${NP}" -n "${HC_NS}" --replicas="${WORKERS}"
 wait_for "the admin kubeconfig" 900 oc get secret "${HC_NAME}-admin-kubeconfig" -n "${HC_NS}"
 oc extract "secret/${HC_NAME}-admin-kubeconfig" -n "${HC_NS}" --to=- --confirm > "${HCP_KUBECONFIG}" 2>/dev/null
 echo "Hosted API: $(grep -m1 'server:' "${HCP_KUBECONFIG}" | awk '{print $2}')"
-hc get --raw /readyz >/dev/null 2>&1 || {
-  echo "ERROR: cannot reach the hosted API from here. Run this in the hub web terminal."; exit 1; }
+wait_for "the hosted API to answer" 180 hc get --raw /readyz || {
+  echo "ERROR: cannot reach the hosted API ($(grep -m1 'server:' "${HCP_KUBECONFIG}" | awk '{print $2}')) from this machine."
+  echo "It is on the lab's private network. Run this script in the hub web terminal (console >_ icon);"
+  echo "it is safe to re-run and skips what is already done."; exit 1; }
 nodes_ready() { [ "$(hc get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ')" -ge "${WORKERS}" ]; }
 echo "(watch: oc get nodepool -n ${HC_NS}; oc get vmi -n ${CP_NS})"
 wait_for "${WORKERS} Ready workers (10-20 min)" 2700 nodes_ready
