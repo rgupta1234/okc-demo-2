@@ -39,7 +39,7 @@ spec:
           threads: 1
           maxSockets: 4       # CPU hot-plug ceiling
         memory:
-          guest: 4Gi          # DEMO: 2Gi -> 4Gi
+          guest: 2Gi          # DEMO: 2Gi -> 4Gi
           maxGuest: 8Gi       # memory hot-plug ceiling
         devices:
           disks:
