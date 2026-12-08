@@ -364,9 +364,9 @@ step "6. The GitOps demo: label clusters ${DEMO_LABEL}=true, apply the bootstrap
 oc label managedcluster "${HC_NAME}" "${DEMO_LABEL}=true" --overwrite
 [ "${LABEL_HUB}" = true ] && oc label managedcluster local-cluster "${DEMO_LABEL}=true" --overwrite
 oc apply -f "${REPO_RAW}/bootstrap/okc-demo-2-bootstrap.yaml"
-# Argo CD checks git every 60s (default is 3 min plus random jitter) so a commit lands on both clusters within ~1 min.
+# Argo CD checks git every 30s (default is 3 min plus random jitter) so a commit lands on both clusters within ~30s.
 oc patch argocd openshift-gitops -n openshift-gitops --type merge \
-  -p '{"spec":{"controller":{"appSync":"60s"},"extraConfig":{"timeout.reconciliation.jitter":"0s"}}}'
+  -p '{"spec":{"controller":{"appSync":"30s"},"extraConfig":{"timeout.reconciliation.jitter":"0s"}}}'
 apps_ok() { [ "$(oc get applications.argoproj.io -n openshift-gitops --no-headers 2>/dev/null | grep -c "^okc-demo-2-vm-")" -ge 1 ]; }
 wait_for "Argo CD applications" 600 apps_ok
 oc get applications.argoproj.io -n openshift-gitops | grep -E "NAME|okc-demo-2" || true

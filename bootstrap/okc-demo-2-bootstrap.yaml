@@ -105,7 +105,7 @@ spec:
         labelSelector:
           matchLabels:
             cluster.open-cluster-management.io/placement: okc-demo-2-placement
-        requeueAfterSeconds: 60
+        requeueAfterSeconds: 30
   template:
     metadata:
       name: 'okc-demo-2-vm-{{.name}}'

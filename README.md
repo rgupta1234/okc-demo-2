@@ -52,7 +52,7 @@ Defaults: 3 workers × 4 cores × 12 GiB. The script checks the hub has room fir
 - Run on the hub: the hosted API uses a private MetalLB IP.
 
 ## The demo
-1. Argo CD shows `okc-demo-2-vm-okc2-hcp` and `okc-demo-2-vm-local-cluster`, both Synced. Argo CD checks git every 60 seconds.
+1. Argo CD shows `okc-demo-2-vm-okc2-hcp` and `okc-demo-2-vm-local-cluster`, both Synced. Argo CD checks git every 30 seconds.
 2. In `vm/okc2-vm.yaml`: `sockets: 1` → `2`, `guest: 2Gi` → `4Gi`. Commit, push.
 3. Hub VM hot-plugs live. Nested VM shows *Restart required* (RWO storage), so restart it.
 
