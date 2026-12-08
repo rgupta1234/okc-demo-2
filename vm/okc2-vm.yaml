@@ -1,12 +1,14 @@
 # okc-demo-2 (backup demo): the VM Argo CD keeps in sync on every cluster labeled okc-demo-2=true.
 #
-# DEMO: change the values marked DEMO, commit, push.
-#   sockets 1 -> 2 : CPU hot-plug (live on the hub; restart on the nested cluster)
-#   guest 2Gi -> 4Gi: memory hot-plug (increase only)
+# DEMO (no restart on either cluster): change a value marked DEMO, commit, push.
+#   sockets 1 -> 2 -> 3 -> 4 : CPU hot-plug
+#   guest 2Gi -> 4Gi -> 8Gi   : memory hot-plug (increase only)
 # Leave cores/threads alone: changing them always needs a restart.
 #
-# The disk is imported straight from a container image (no clone from a boot image),
-# which avoids the clone problems seen on nested KubeVirt CSI storage.
+# Why no restart: hot-plug works by live-migrating the VM to a new pod. The root disk is a
+# containerDisk (pulled from a registry onto the node, no PersistentVolume), so the VM can
+# live-migrate on the nested cluster too, where the RWO storage would otherwise block it.
+# Trade-off: the disk is ephemeral; anything written inside the VM is lost on a restart.
 apiVersion: kubevirt.io/v1
 kind: VirtualMachine
 metadata:
@@ -16,25 +18,15 @@ metadata:
     app: okc2-vm
 spec:
   runStrategy: Always
-  dataVolumeTemplates:
-    - metadata:
-        name: okc2-vm-root
-      spec:
-        source:
-          registry:
-            url: docker://quay.io/containerdisks/fedora:latest
-        storage:
-          resources:
-            requests:
-              storage: 30Gi
   template:
     metadata:
       labels:
         app: okc2-vm
     spec:
+      evictionStrategy: LiveMigrate
       domain:
         cpu:
-          sockets: 2          # DEMO: 1 -> 2
+          sockets: 1          # DEMO: 1 -> 2
           cores: 1
           threads: 1
           maxSockets: 4       # CPU hot-plug ceiling
@@ -57,8 +49,8 @@ spec:
           pod: {}
       volumes:
         - name: rootdisk
-          dataVolume:
-            name: okc2-vm-root
+          containerDisk:
+            image: quay.io/containerdisks/fedora:latest
         - name: cloudinitdisk
           cloudInitNoCloud:
             userData: |
