@@ -129,10 +129,6 @@ spec:
             - .spec.template.spec.domain.machine
             - .spec.template.spec.domain.resources
             - .spec.template.spec.architecture
-            - .spec.dataVolumeTemplates[]?.metadata.creationTimestamp
-            - .spec.dataVolumeTemplates[]?.spec.storage.storageClassName
-            - .spec.dataVolumeTemplates[]?.spec.storage.volumeMode
-            - .spec.dataVolumeTemplates[]?.spec.storage.accessModes
       syncPolicy:
         automated:
           prune: true
