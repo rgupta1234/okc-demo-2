@@ -386,6 +386,6 @@ Watch the VM:    oc --kubeconfig ${HCP_KUBECONFIG} get dv,vm,vmi -n ${DEMO_NS}
                  (first boot: image import + emulated boot, 10-20 min)
 
 Demo: in vm/okc2-vm.yaml change sockets 1->2 (and guest 2Gi->4Gi), push.
-  hub VM: hot-plugs live.   ${HC_NAME} VM: Restart required (RWO storage), then restart it.
+  Both VMs hot-plug live (containerDisk lets the nested VM live-migrate). No restart.
 Remove everything:  ./okc-demo-2-teardown.sh
 EOF

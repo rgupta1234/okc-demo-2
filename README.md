@@ -44,7 +44,7 @@ Defaults: 3 workers × 4 cores × 12 GiB. The script checks the hub has room fir
 - **Immediate default StorageClass** on the hub so nested disk clones never sit in `PendingPopulation`.
 - **MetalLB installed and configured** when the hub has none.
 - **Default ingress**: the hosted apps domain sits under the hub's, so no MetalLB apps service or lab DNS is needed.
-- **VM disk imported from a container image** (`quay.io/containerdisks/fedora`), not cloned from a boot image, so it avoids the clone getting stuck in `PendingPopulation`.
+- **VM disk is a containerDisk** (`quay.io/containerdisks/fedora`): no clone to get stuck, fast first boot, and the VM can live-migrate on the nested cluster, so CPU/memory hot-plug needs **no restart on either cluster** (disk is ephemeral).
 - **Smaller VM** (1 socket, 2 GiB) so it schedules on nested workers.
 - **StorageProfile** set to RWO/Filesystem with `copy` clones.
 - **Emulation** for nested Virtualization (no `/dev/kvm` inside worker VMs).
@@ -54,6 +54,6 @@ Defaults: 3 workers × 4 cores × 12 GiB. The script checks the hub has room fir
 ## The demo
 1. Argo CD shows `okc-demo-2-vm-okc2-hcp` and `okc-demo-2-vm-local-cluster`, both Synced. Argo CD checks git every 30 seconds.
 2. In `vm/okc2-vm.yaml`: `sockets: 1` → `2`, `guest: 2Gi` → `4Gi`. Commit, push.
-3. Hub VM hot-plugs live. Nested VM shows *Restart required* (RWO storage), so restart it.
+3. Both VMs hot-plug live (each migrates to a new pod for a few seconds). No restart.
 
 Login on the VM console: `fedora` / `okc-demo-2`.
