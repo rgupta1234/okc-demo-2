@@ -28,12 +28,12 @@ spec:
       evictionStrategy: LiveMigrate
       domain:
         cpu:
-          sockets: 2        # DEMO: 1 -> 2
+          sockets: 1        # DEMO: 1 -> 2
           cores: 1
           threads: 1
           maxSockets: 4       # CPU hot-plug ceiling
         memory:
-          guest: 4Gi          # DEMO: increase only (4Gi -> 6Gi -> 8Gi). Lowering it always needs a restart.
+          guest: 2Gi          # DEMO: increase only (4Gi -> 6Gi -> 8Gi). Lowering it always needs a restart.
           maxGuest: 8Gi       # memory hot-plug ceiling
         devices:
           disks:
